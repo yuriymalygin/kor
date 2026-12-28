@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
@@ -37,18 +38,18 @@ func retrieveUsedPriorityClasses(ctx context.Context, clientset kubernetes.Inter
 	return usedPriorityClasses, nil
 }
 
-func processPriorityClasses(clientset kubernetes.Interface, filterOpts *filters.Options) ([]ResourceInfo, error) {
+func processPriorityClasses(clientset kubernetes.Interface, filterOpts *filters.Options) ([]core.ResourceInfo, error) {
 	pcs, err := clientset.SchedulingV1().PriorityClasses().List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
 	if err != nil {
 		return nil, err
 	}
 
-	config, err := unmarshalConfig(priorityClassesConfig)
+	config, err := core.UnmarshalConfig(priorityClassesConfig)
 	if err != nil {
 		return nil, err
 	}
 
-	var unusedPriorityClasses []ResourceInfo
+	var unusedPriorityClasses []core.ResourceInfo
 	priorityClassNames := make([]string, 0, len(pcs.Items))
 
 	for _, pc := range pcs.Items {
@@ -62,21 +63,21 @@ func processPriorityClasses(clientset kubernetes.Interface, filterOpts *filters.
 			continue
 		}
 
-		if pass, _ := filter.SetObject(&pc).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&pc).Run(filterOpts); pass {
 			continue
 		}
 
-		if CheckFinalizers(pc.Finalizers, pc.DeletionTimestamp) {
-			unusedPriorityClasses = append(unusedPriorityClasses, ResourceInfo{Name: pc.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(pc.Finalizers, pc.DeletionTimestamp) {
+			unusedPriorityClasses = append(unusedPriorityClasses, core.ResourceInfo{Name: pc.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if pc.Labels["kor/used"] == "false" {
-			unusedPriorityClasses = append(unusedPriorityClasses, ResourceInfo{Name: pc.Name, Reason: "Marked with unused label"})
+			unusedPriorityClasses = append(unusedPriorityClasses, core.ResourceInfo{Name: pc.Name, Reason: "Marked with unused label"})
 			continue
 		}
 
-		exceptionFound, err := isResourceException(pc.Name, "", config.ExceptionPriorityClasses)
+		exceptionFound, err := core.IsResourceException(pc.Name, "", config.ExceptionPriorityClasses)
 		if err != nil {
 			return nil, err
 		}
@@ -93,37 +94,37 @@ func processPriorityClasses(clientset kubernetes.Interface, filterOpts *filters.
 		return nil, err
 	}
 
-	diff := CalculateResourceDifference(usedPriorityClasses, priorityClassNames)
+	diff := core.CalculateResourceDifference(usedPriorityClasses, priorityClassNames)
 	for _, name := range diff {
-		unusedPriorityClasses = append(unusedPriorityClasses, ResourceInfo{Name: name, Reason: "Not in Use"})
+		unusedPriorityClasses = append(unusedPriorityClasses, core.ResourceInfo{Name: name, Reason: "Not in Use"})
 	}
 	return unusedPriorityClasses, nil
 }
 
 func GetUnusedPriorityClasses(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	diff, err := processPriorityClasses(clientset, filterOpts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to process priorityClasses: %v\n", err)
 	}
 	if opts.DeleteFlag {
-		if diff, err = DeleteResource(filterOpts.RequestContext(), diff, clientset, "", "PriorityClass", opts.NoInteractive); err != nil {
+		if diff, err = core.DeleteResource(filterOpts.RequestContext(), diff, clientset, "", "PriorityClass", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete PriorityClass %s: %v\n", diff, err)
 		}
 	}
 	switch opts.GroupBy {
 	case "namespace":
-		resources[""] = make(map[string][]ResourceInfo)
+		resources[""] = make(map[string][]core.ResourceInfo)
 		resources[""]["PriorityClass"] = diff
 	case "resource":
-		appendResources(resources, "PriorityClass", "", diff)
+		core.AppendResources(resources, "PriorityClass", "", diff)
 	}
 
 	var outputBuffer bytes.Buffer
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -131,7 +132,7 @@ func GetUnusedPriorityClasses(filterOpts *filters.Options, clientset kubernetes.
 		}
 	}
 
-	unusedPriorityClasses, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedPriorityClasses, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

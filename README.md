@@ -38,6 +38,7 @@ Kor is a tool to discover unused Kubernetes resources. Currently, Kor can identi
 - RoleBindings
 - VolumeAttachments
 - PriorityClasses
+- ServiceMonitors (Prometheus Operator)
 
 > **Looking for cost analysis and multi-cluster management?** Check out [KorPro](#korpro), our cloud-based platform built on top of Kor.
 
@@ -143,6 +144,7 @@ Kor provides various subcommands to identify and list unused resources. The avai
 - `volumeattachment` - Gets unused VolumeAttachments in the cluster (non-namespaced resource).
 - `priorityclass` - Gets unused PriorityClasses in the cluster (non-namespaced resource).
 - `networkpolicy` - Gets unused NetworkPolicies for the specified namespace or all namespaces.
+- `servicemonitor` - Gets unused Prometheus Operator ServiceMonitors for the specified namespace or all namespaces.
 - `exporter` - Export Prometheus metrics.
 - `version` - Print kor version information.
 
@@ -175,6 +177,16 @@ To use a specific subcommand, run `kor [subcommand] [flags]`.
 kor all --include-namespaces my-namespace
 ```
 
+#### CRD-backed resources
+
+Resources that are defined by CRDs, such as ServiceMonitors, are not part of `kor all` and `kor exporter` by default. Use `--include-crds` to add them:
+
+```sh
+kor all --include-crds
+```
+
+The flag is not needed when you name the resource, for example `kor servicemonitor` or `kor configmap,servicemonitor`. CRDs themselves (`kor crd`) are always part of `kor all`.
+
 For more information about each subcommand and its available flags, you can use the `--help` flag.
 
 ```sh
@@ -205,6 +217,7 @@ kor [subcommand] --help
 | Roles           | Roles not used in RoleBinding                                                                                                                                                                                                     |                                                                                                                                                                       |
 | Secrets         | Secrets not used in the following places:<br/>- Pods<br/>- Containers<br/>- Secrets used through volumes<br/>- Secrets used through environment variables<br/>- Secrets used by Ingress TLS<br/>- Secrets used by ServiceAccounts<br/>- Secrets referenced by CSI PersistentVolumes | Secrets referenced by custom resources or controller-specific Ingress annotations such as `nginx.ingress.kubernetes.io/auth-secret`. |
 | ServiceAccounts | ServiceAccounts unused by Pods<br/>ServiceAccounts unused by RoleBinding or ClusterRoleBinding                                                                                                                                    |                                                                                                                                                                       |
+| ServiceMonitors | ServiceMonitors that do not select any Service<br/>ServiceMonitors whose endpoint ports do not exist on any selected Service<br/>(only with `--include-crds` in `kor all`) | |
 | Services        | Services with no endpoints                                                                                                                                                                                                        |                                                                                                                                                                       |
 | StatefulSets    | StatefulSets with no replicas                                                                                                                                                                                                     |                                                                                                                                                                       |
 | StorageClasses  | StorageClasses not used by any PVs / PVCs                                                                                                                                                                                         |                                                                                                                                                                       |

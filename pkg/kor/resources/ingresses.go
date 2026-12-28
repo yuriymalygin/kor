@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
@@ -21,7 +22,7 @@ func validateServiceBackend(ctx context.Context, clientset kubernetes.Interface,
 		serviceName := backend.Service.Name
 
 		if _, err := clientset.CoreV1().Services(namespace).Get(ctx, serviceName, metav1.GetOptions{}); err != nil {
-			if isMissing(err) {
+			if core.IsMissing(err) {
 				return false
 			}
 			fmt.Fprintf(os.Stderr, "Warning: failed to get Service %s/%s, assuming it exists: %v\n", namespace, serviceName, err)
@@ -39,7 +40,7 @@ func retrieveUsedIngress(clientset kubernetes.Interface, namespace string, filte
 	usedIngresses := []string{}
 
 	for _, ingress := range ingresses.Items {
-		if pass, _ := filter.SetObject(&ingress).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&ingress).Run(filterOpts); pass {
 			continue
 		}
 
@@ -71,17 +72,17 @@ func retrieveUsedIngress(clientset kubernetes.Interface, namespace string, filte
 	return usedIngresses, nil
 }
 
-func retrieveIngressNames(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options) ([]string, []ResourceInfo, error) {
+func retrieveIngressNames(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options) ([]string, []core.ResourceInfo, error) {
 	ingresses, err := clientset.NetworkingV1().Ingresses(namespace).List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
 	if err != nil {
 		return nil, nil, err
 	}
 
-	var unusedIngressNames []ResourceInfo
+	var unusedIngressNames []core.ResourceInfo
 	names := make([]string, 0, len(ingresses.Items))
 
 	for _, ingress := range ingresses.Items {
-		if pass, _ := filter.SetObject(&ingress).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&ingress).Run(filterOpts); pass {
 			continue
 		}
 
@@ -90,13 +91,13 @@ func retrieveIngressNames(clientset kubernetes.Interface, namespace string, filt
 			continue
 		}
 
-		if CheckFinalizers(ingress.Finalizers, ingress.DeletionTimestamp) {
-			unusedIngressNames = append(unusedIngressNames, ResourceInfo{Name: ingress.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(ingress.Finalizers, ingress.DeletionTimestamp) {
+			unusedIngressNames = append(unusedIngressNames, core.ResourceInfo{Name: ingress.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if ingress.Labels["kor/used"] == "false" {
-			unusedIngressNames = append(unusedIngressNames, ResourceInfo{Name: ingress.Name, Reason: "Marked with unused label"})
+			unusedIngressNames = append(unusedIngressNames, core.ResourceInfo{Name: ingress.Name, Reason: "Marked with unused label"})
 			continue
 		}
 		names = append(names, ingress.Name)
@@ -104,7 +105,7 @@ func retrieveIngressNames(clientset kubernetes.Interface, namespace string, filt
 	return names, unusedIngressNames, nil
 }
 
-func processNamespaceIngresses(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]ResourceInfo, error) {
+func processNamespaceIngresses(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]core.ResourceInfo, error) {
 	usedIngresses, err := retrieveUsedIngress(clientset, namespace, filterOpts)
 	if err != nil {
 		return nil, err
@@ -114,16 +115,16 @@ func processNamespaceIngresses(clientset kubernetes.Interface, namespace string,
 		return nil, err
 	}
 
-	var diff []ResourceInfo
+	var diff []core.ResourceInfo
 
-	for _, name := range CalculateResourceDifference(usedIngresses, ingressNames) {
+	for _, name := range core.CalculateResourceDifference(usedIngresses, ingressNames) {
 		reason := "Ingress does not have a valid backend service"
-		diff = append(diff, ResourceInfo{Name: name, Reason: reason})
+		diff = append(diff, core.ResourceInfo{Name: name, Reason: reason})
 	}
 
 	diff = append(diff, unusedIngressNames...)
 	if opts.DeleteFlag {
-		if diff, err = DeleteResource(filterOpts.RequestContext(), diff, clientset, namespace, "Ingress", opts.NoInteractive); err != nil {
+		if diff, err = core.DeleteResource(filterOpts.RequestContext(), diff, clientset, namespace, "Ingress", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete Ingress %s in namespace %s: %v\n", diff, namespace, err)
 		}
 	}
@@ -132,7 +133,7 @@ func processNamespaceIngresses(clientset kubernetes.Interface, namespace string,
 }
 
 func GetUnusedIngresses(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	for _, namespace := range filterOpts.Namespaces(clientset) {
 		diff, err := processNamespaceIngresses(clientset, namespace, filterOpts, opts)
 		if err != nil {
@@ -141,10 +142,10 @@ func GetUnusedIngresses(filterOpts *filters.Options, clientset kubernetes.Interf
 		}
 		switch opts.GroupBy {
 		case "namespace":
-			resources[namespace] = make(map[string][]ResourceInfo)
+			resources[namespace] = make(map[string][]core.ResourceInfo)
 			resources[namespace]["Ingress"] = diff
 		case "resource":
-			appendResources(resources, "Ingress", namespace, diff)
+			core.AppendResources(resources, "Ingress", namespace, diff)
 		}
 	}
 
@@ -152,7 +153,7 @@ func GetUnusedIngresses(filterOpts *filters.Options, clientset kubernetes.Interf
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -160,7 +161,7 @@ func GetUnusedIngresses(filterOpts *filters.Options, clientset kubernetes.Interf
 		}
 	}
 
-	unusedIngresses, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedIngresses, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

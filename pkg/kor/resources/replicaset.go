@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -10,30 +10,31 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
-func processNamespaceReplicaSets(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]ResourceInfo, error) {
+func processNamespaceReplicaSets(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]core.ResourceInfo, error) {
 	replicaSetList, err := clientset.AppsV1().ReplicaSets(namespace).List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
 	if err != nil {
 		return nil, err
 	}
 
-	var unusedReplicaSetNames []ResourceInfo
+	var unusedReplicaSetNames []core.ResourceInfo
 
 	for _, replicaSet := range replicaSetList.Items {
-		if pass, _ := filter.SetObject(&replicaSet).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&replicaSet).Run(filterOpts); pass {
 			continue
 		}
 
-		if CheckFinalizers(replicaSet.Finalizers, replicaSet.DeletionTimestamp) {
-			unusedReplicaSetNames = append(unusedReplicaSetNames, ResourceInfo{Name: replicaSet.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(replicaSet.Finalizers, replicaSet.DeletionTimestamp) {
+			unusedReplicaSetNames = append(unusedReplicaSetNames, core.ResourceInfo{Name: replicaSet.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if replicaSet.Labels["kor/used"] == "false" {
 			reason := "Marked with unused label"
-			unusedReplicaSetNames = append(unusedReplicaSetNames, ResourceInfo{Name: replicaSet.Name, Reason: reason})
+			unusedReplicaSetNames = append(unusedReplicaSetNames, core.ResourceInfo{Name: replicaSet.Name, Reason: reason})
 			continue
 		}
 
@@ -45,11 +46,11 @@ func processNamespaceReplicaSets(clientset kubernetes.Interface, namespace strin
 		// if the replicaSet is specified 0 replica and current available & ready & fullyLabeled replica count is all 0, think the replicaSet is completed
 		if *replicaSet.Spec.Replicas == 0 && replicaSet.Status.AvailableReplicas == 0 && replicaSet.Status.ReadyReplicas == 0 && replicaSet.Status.FullyLabeledReplicas == 0 {
 			reason := "ReplicaSet is not in use"
-			unusedReplicaSetNames = append(unusedReplicaSetNames, ResourceInfo{Name: replicaSet.Name, Reason: reason})
+			unusedReplicaSetNames = append(unusedReplicaSetNames, core.ResourceInfo{Name: replicaSet.Name, Reason: reason})
 		}
 	}
 	if opts.DeleteFlag {
-		if unusedReplicaSetNames, err = DeleteResource(filterOpts.RequestContext(), unusedReplicaSetNames, clientset, namespace, "ReplicaSet", opts.NoInteractive); err != nil {
+		if unusedReplicaSetNames, err = core.DeleteResource(filterOpts.RequestContext(), unusedReplicaSetNames, clientset, namespace, "ReplicaSet", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete ReplicaSet %s in namespace %s: %v\n", unusedReplicaSetNames, namespace, err)
 		}
 	}
@@ -57,7 +58,7 @@ func processNamespaceReplicaSets(clientset kubernetes.Interface, namespace strin
 }
 
 func GetUnusedReplicaSets(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	for _, namespace := range filterOpts.Namespaces(clientset) {
 		diff, err := processNamespaceReplicaSets(clientset, namespace, filterOpts, opts)
 		if err != nil {
@@ -66,10 +67,10 @@ func GetUnusedReplicaSets(filterOpts *filters.Options, clientset kubernetes.Inte
 		}
 		switch opts.GroupBy {
 		case "namespace":
-			resources[namespace] = make(map[string][]ResourceInfo)
+			resources[namespace] = make(map[string][]core.ResourceInfo)
 			resources[namespace]["ReplicaSet"] = diff
 		case "resource":
-			appendResources(resources, "ReplicaSet", namespace, diff)
+			core.AppendResources(resources, "ReplicaSet", namespace, diff)
 		}
 	}
 
@@ -77,7 +78,7 @@ func GetUnusedReplicaSets(filterOpts *filters.Options, clientset kubernetes.Inte
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -85,7 +86,7 @@ func GetUnusedReplicaSets(filterOpts *filters.Options, clientset kubernetes.Inte
 		}
 	}
 
-	unusedReplicaSets, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedReplicaSets, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

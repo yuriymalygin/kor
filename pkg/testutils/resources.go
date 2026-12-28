@@ -1,4 +1,4 @@
-package kor
+package testutils
 
 import (
 	"fmt"
@@ -17,7 +17,7 @@ import (
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-var testNamespace = "test-namespace"
+var TestNamespace = "test-namespace"
 var AppLabels = map[string]string{}
 var UsedLabels = map[string]string{"kor/used": "true"}
 var UnusedLabels = map[string]string{"kor/used": "false"}
@@ -212,7 +212,7 @@ func CreateTestEndpoint(namespace, name string, endpointCount int, labels map[st
 		Ports: []discoveryv1.EndpointPort{
 			{
 				Name:     ptrToString("http"),
-				Port:     ptrToInt32(80),
+				Port:     PtrToInt32(80),
 				Protocol: ptrToProtocol(corev1.ProtocolTCP),
 			},
 		},
@@ -221,7 +221,7 @@ func CreateTestEndpoint(namespace, name string, endpointCount int, labels map[st
 
 // helper functions
 func ptrToString(s string) *string { return &s }
-func ptrToInt32(i int32) *int32    { return &i }
+func PtrToInt32(i int32) *int32    { return &i }
 func ptrToBool(b bool) *bool       { return &b }
 func ptrToProtocol(p corev1.Protocol) *corev1.Protocol {
 	return &p

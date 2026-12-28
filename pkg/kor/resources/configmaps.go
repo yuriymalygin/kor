@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
@@ -84,13 +85,13 @@ func retrieveUsedCM(ctx context.Context, clientset kubernetes.Interface, namespa
 	return volumesCM, envCM, envFromCM, envFromInitContainerCM, nil
 }
 
-func retrieveConfigMapNames(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options) ([]string, []ResourceInfo, error) {
+func retrieveConfigMapNames(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options) ([]string, []core.ResourceInfo, error) {
 	configmaps, err := clientset.CoreV1().ConfigMaps(namespace).List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
 	if err != nil {
 		return nil, nil, err
 	}
 
-	var unusedConfigmapNames []ResourceInfo
+	var unusedConfigmapNames []core.ResourceInfo
 	names := make([]string, 0, len(configmaps.Items))
 
 	for _, configmap := range configmaps.Items {
@@ -99,17 +100,17 @@ func retrieveConfigMapNames(clientset kubernetes.Interface, namespace string, fi
 			continue
 		}
 
-		if pass, _ := filter.SetObject(&configmap).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&configmap).Run(filterOpts); pass {
 			continue
 		}
 
-		if CheckFinalizers(configmap.Finalizers, configmap.DeletionTimestamp) {
-			unusedConfigmapNames = append(unusedConfigmapNames, ResourceInfo{Name: configmap.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(configmap.Finalizers, configmap.DeletionTimestamp) {
+			unusedConfigmapNames = append(unusedConfigmapNames, core.ResourceInfo{Name: configmap.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if configmap.Labels["kor/used"] == "false" {
-			unusedConfigmapNames = append(unusedConfigmapNames, ResourceInfo{Name: configmap.Name, Reason: "Marked with unused label"})
+			unusedConfigmapNames = append(unusedConfigmapNames, core.ResourceInfo{Name: configmap.Name, Reason: "Marked with unused label"})
 			continue
 		}
 
@@ -118,20 +119,20 @@ func retrieveConfigMapNames(clientset kubernetes.Interface, namespace string, fi
 	return names, unusedConfigmapNames, nil
 }
 
-func processNamespaceCM(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]ResourceInfo, error) {
+func processNamespaceCM(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]core.ResourceInfo, error) {
 	volumesCM, envCM, envFromCM, envFromInitContainerCM, err := retrieveUsedCM(filterOpts.RequestContext(), clientset, namespace)
 	if err != nil {
 		return nil, err
 	}
-	config, err := unmarshalConfig(configMapsConfig)
+	config, err := core.UnmarshalConfig(configMapsConfig)
 	if err != nil {
 		return nil, err
 	}
 
-	volumesCM = RemoveDuplicatesAndSort(volumesCM)
-	envCM = RemoveDuplicatesAndSort(envCM)
-	envFromCM = RemoveDuplicatesAndSort(envFromCM)
-	envFromInitContainerCM = RemoveDuplicatesAndSort(envFromInitContainerCM)
+	volumesCM = core.RemoveDuplicatesAndSort(volumesCM)
+	envCM = core.RemoveDuplicatesAndSort(envCM)
+	envFromCM = core.RemoveDuplicatesAndSort(envFromCM)
+	envFromInitContainerCM = core.RemoveDuplicatesAndSort(envFromInitContainerCM)
 
 	configMapNames, unusedConfigmapNames, err := retrieveConfigMapNames(clientset, namespace, filterOpts)
 	if err != nil {
@@ -150,10 +151,10 @@ func processNamespaceCM(clientset kubernetes.Interface, namespace string, filter
 		usedConfigMaps = append(usedConfigMaps, slice...)
 	}
 
-	var diff []ResourceInfo
+	var diff []core.ResourceInfo
 
-	for _, name := range CalculateResourceDifference(usedConfigMaps, configMapNames) {
-		exceptionFound, err := isResourceException(name, namespace, config.ExceptionConfigMaps)
+	for _, name := range core.CalculateResourceDifference(usedConfigMaps, configMapNames) {
+		exceptionFound, err := core.IsResourceException(name, namespace, config.ExceptionConfigMaps)
 		if err != nil {
 			return nil, err
 		}
@@ -162,13 +163,13 @@ func processNamespaceCM(clientset kubernetes.Interface, namespace string, filter
 			continue
 		}
 		reason := "ConfigMap is not used in any pod or container"
-		diff = append(diff, ResourceInfo{Name: name, Reason: reason})
+		diff = append(diff, core.ResourceInfo{Name: name, Reason: reason})
 	}
 
 	diff = append(diff, unusedConfigmapNames...)
 
 	if opts.DeleteFlag {
-		if diff, err = DeleteResource(filterOpts.RequestContext(), diff, clientset, namespace, "ConfigMap", opts.NoInteractive); err != nil {
+		if diff, err = core.DeleteResource(filterOpts.RequestContext(), diff, clientset, namespace, "ConfigMap", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete ConfigMap %s in namespace %s: %v\n", diff, namespace, err)
 		}
 	}
@@ -177,7 +178,7 @@ func processNamespaceCM(clientset kubernetes.Interface, namespace string, filter
 }
 
 func GetUnusedConfigmaps(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	for _, namespace := range filterOpts.Namespaces(clientset) {
 		diff, err := processNamespaceCM(clientset, namespace, filterOpts, opts)
 		if err != nil {
@@ -186,10 +187,10 @@ func GetUnusedConfigmaps(filterOpts *filters.Options, clientset kubernetes.Inter
 		}
 		switch opts.GroupBy {
 		case "namespace":
-			resources[namespace] = make(map[string][]ResourceInfo)
+			resources[namespace] = make(map[string][]core.ResourceInfo)
 			resources[namespace]["ConfigMap"] = diff
 		case "resource":
-			appendResources(resources, "ConfigMap", namespace, diff)
+			core.AppendResources(resources, "ConfigMap", namespace, diff)
 		}
 	}
 
@@ -197,7 +198,7 @@ func GetUnusedConfigmaps(filterOpts *filters.Options, clientset kubernetes.Inter
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -205,7 +206,7 @@ func GetUnusedConfigmaps(filterOpts *filters.Options, clientset kubernetes.Inter
 		}
 	}
 
-	unusedCMs, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedCMs, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

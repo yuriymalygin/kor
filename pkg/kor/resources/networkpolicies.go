@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
@@ -116,16 +117,16 @@ func isAnyEgressRuleUsed(ctx context.Context, clientset kubernetes.Interface, ne
 	return false, nil
 }
 
-func processNamespaceNetworkPolicies(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]ResourceInfo, error) {
+func processNamespaceNetworkPolicies(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]core.ResourceInfo, error) {
 	netpolList, err := clientset.NetworkingV1().NetworkPolicies(namespace).List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
 	if err != nil {
 		return nil, err
 	}
 
-	var unusedNetpols []ResourceInfo
+	var unusedNetpols []core.ResourceInfo
 
 	for _, netpol := range netpolList.Items {
-		if pass, _ := filter.SetObject(&netpol).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&netpol).Run(filterOpts); pass {
 			continue
 		}
 
@@ -134,13 +135,13 @@ func processNamespaceNetworkPolicies(clientset kubernetes.Interface, namespace s
 			continue
 		}
 
-		if CheckFinalizers(netpol.Finalizers, netpol.DeletionTimestamp) {
-			unusedNetpols = append(unusedNetpols, ResourceInfo{Name: netpol.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(netpol.Finalizers, netpol.DeletionTimestamp) {
+			unusedNetpols = append(unusedNetpols, core.ResourceInfo{Name: netpol.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if netpol.Labels["kor/used"] == "false" {
-			unusedNetpols = append(unusedNetpols, ResourceInfo{Name: netpol.Name, Reason: unusedLabelReason})
+			unusedNetpols = append(unusedNetpols, core.ResourceInfo{Name: netpol.Name, Reason: unusedLabelReason})
 			continue
 		}
 
@@ -150,7 +151,7 @@ func processNamespaceNetworkPolicies(clientset kubernetes.Interface, namespace s
 		}
 
 		if len(pods) == 0 {
-			unusedNetpols = append(unusedNetpols, ResourceInfo{Name: netpol.Name, Reason: noPodAppliedReason})
+			unusedNetpols = append(unusedNetpols, core.ResourceInfo{Name: netpol.Name, Reason: noPodAppliedReason})
 			continue
 		}
 
@@ -166,10 +167,10 @@ func processNamespaceNetworkPolicies(clientset kubernetes.Interface, namespace s
 			continue
 		}
 
-		unusedNetpols = append(unusedNetpols, ResourceInfo{Name: netpol.Name, Reason: noPodAppliedByRulesReason})
+		unusedNetpols = append(unusedNetpols, core.ResourceInfo{Name: netpol.Name, Reason: noPodAppliedByRulesReason})
 	}
 	if opts.DeleteFlag {
-		if unusedNetpols, err = DeleteResource(filterOpts.RequestContext(), unusedNetpols, clientset, namespace, "NetworkPolicy", opts.NoInteractive); err != nil {
+		if unusedNetpols, err = core.DeleteResource(filterOpts.RequestContext(), unusedNetpols, clientset, namespace, "NetworkPolicy", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete NetworkPolicy %s in namespace %s: %v\n", unusedNetpols, namespace, err)
 		}
 	}
@@ -177,7 +178,7 @@ func processNamespaceNetworkPolicies(clientset kubernetes.Interface, namespace s
 }
 
 func GetUnusedNetworkPolicies(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 
 	for _, namespace := range filterOpts.Namespaces(clientset) {
 		diff, err := processNamespaceNetworkPolicies(clientset, namespace, filterOpts, opts)
@@ -187,10 +188,10 @@ func GetUnusedNetworkPolicies(filterOpts *filters.Options, clientset kubernetes.
 		}
 		switch opts.GroupBy {
 		case "namespace":
-			resources[namespace] = make(map[string][]ResourceInfo)
+			resources[namespace] = make(map[string][]core.ResourceInfo)
 			resources[namespace]["NetworkPolicy"] = diff
 		case "resource":
-			appendResources(resources, "NetworkPolicy", namespace, diff)
+			core.AppendResources(resources, "NetworkPolicy", namespace, diff)
 		}
 	}
 
@@ -199,7 +200,7 @@ func GetUnusedNetworkPolicies(filterOpts *filters.Options, clientset kubernetes.
 
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -207,7 +208,7 @@ func GetUnusedNetworkPolicies(filterOpts *filters.Options, clientset kubernetes.
 		}
 	}
 
-	unusedNetworkPolicies, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedNetworkPolicies, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

@@ -1,4 +1,4 @@
-package kor
+package core
 
 import (
 	"encoding/json"
@@ -43,6 +43,7 @@ type Config struct {
 	ExceptionSecrets             []ExceptionResource `json:"exceptionSecrets"`
 	ExceptionServiceAccounts     []ExceptionResource `json:"exceptionServiceAccounts"`
 	ExceptionServices            []ExceptionResource `json:"exceptionServices"`
+	ExceptionServiceMonitors     []ExceptionResource `json:"exceptionServiceMonitors"`
 	ExceptionStorageClasses      []ExceptionResource `json:"exceptionStorageClasses"`
 	ExceptionJobs                []ExceptionResource `json:"exceptionJobs"`
 	ExceptionPdbs                []ExceptionResource `json:"exceptionPdbs"`
@@ -177,7 +178,7 @@ func CalculateResourceDifference(usedResourceNames []string, allResourceNames []
 	return difference
 }
 
-func isResourceException(resourceName, namespace string, exceptions []ExceptionResource) (bool, error) {
+func IsResourceException(resourceName, namespace string, exceptions []ExceptionResource) (bool, error) {
 	var match bool
 	for _, e := range exceptions {
 		if e.ResourceName == resourceName && e.Namespace == namespace {
@@ -203,7 +204,7 @@ func isResourceException(resourceName, namespace string, exceptions []ExceptionR
 	return match, nil
 }
 
-func unmarshalConfig(data []byte) (*Config, error) {
+func UnmarshalConfig(data []byte) (*Config, error) {
 	var config Config
 	if err := json.Unmarshal(data, &config); err != nil {
 		return nil, err
@@ -211,7 +212,7 @@ func unmarshalConfig(data []byte) (*Config, error) {
 	return &config, nil
 }
 
-func contains(slice []string, item string) bool {
+func Contains(slice []string, item string) bool {
 	for _, element := range slice {
 		if element == item {
 			return true
@@ -220,7 +221,7 @@ func contains(slice []string, item string) bool {
 	return false
 }
 
-func resourceInfoContains(slice []ResourceInfo, item string) bool {
+func ResourceInfoContains(slice []ResourceInfo, item string) bool {
 	for _, element := range slice {
 		if element.Name == item {
 			return true
@@ -262,6 +263,6 @@ func GetResourceKinds(clientset kubernetes.Interface) (map[string]ResourceKind, 
 
 // isMissing reports whether a lookup error proves the object is gone. Only NotFound does;
 // callers treat any other error (Forbidden, timeouts, ...) as the object being present.
-func isMissing(err error) bool {
+func IsMissing(err error) bool {
 	return apierrors.IsNotFound(err)
 }

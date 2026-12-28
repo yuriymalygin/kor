@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
@@ -115,16 +116,16 @@ func existingServiceAccountNames(ctx context.Context, clientset kubernetes.Inter
 	return names, nil
 }
 
-func retrieveServiceAccountNames(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options) ([]string, []ResourceInfo, error) {
+func retrieveServiceAccountNames(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options) ([]string, []core.ResourceInfo, error) {
 	serviceaccounts, err := clientset.CoreV1().ServiceAccounts(namespace).List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
 	if err != nil {
 		return nil, nil, err
 	}
 	names := make([]string, 0, len(serviceaccounts.Items))
-	var unusedServiceAccountNames []ResourceInfo
+	var unusedServiceAccountNames []core.ResourceInfo
 
 	for _, serviceaccount := range serviceaccounts.Items {
-		if pass, _ := filter.SetObject(&serviceaccount).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&serviceaccount).Run(filterOpts); pass {
 			continue
 		}
 
@@ -133,13 +134,13 @@ func retrieveServiceAccountNames(clientset kubernetes.Interface, namespace strin
 			continue
 		}
 
-		if CheckFinalizers(serviceaccount.Finalizers, serviceaccount.DeletionTimestamp) {
-			unusedServiceAccountNames = append(unusedServiceAccountNames, ResourceInfo{Name: serviceaccount.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(serviceaccount.Finalizers, serviceaccount.DeletionTimestamp) {
+			unusedServiceAccountNames = append(unusedServiceAccountNames, core.ResourceInfo{Name: serviceaccount.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if serviceaccount.Labels["kor/used"] == "false" {
-			unusedServiceAccountNames = append(unusedServiceAccountNames, ResourceInfo{Name: serviceaccount.Name, Reason: "Marked with unused label"})
+			unusedServiceAccountNames = append(unusedServiceAccountNames, core.ResourceInfo{Name: serviceaccount.Name, Reason: "Marked with unused label"})
 			continue
 		}
 
@@ -148,19 +149,19 @@ func retrieveServiceAccountNames(clientset kubernetes.Interface, namespace strin
 	return names, unusedServiceAccountNames, nil
 }
 
-func processNamespaceSA(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]ResourceInfo, error) {
+func processNamespaceSA(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]core.ResourceInfo, error) {
 	usedServiceAccounts, roleServiceAccounts, clusterRoleServiceAccounts, err := retrieveUsedSA(filterOpts.RequestContext(), clientset, namespace)
 	if err != nil {
 		return nil, err
 	}
-	config, err := unmarshalConfig(serviceAccountsConfig)
+	config, err := core.UnmarshalConfig(serviceAccountsConfig)
 	if err != nil {
 		return nil, err
 	}
 
-	usedServiceAccounts = RemoveDuplicatesAndSort(usedServiceAccounts)
-	roleServiceAccounts = RemoveDuplicatesAndSort(roleServiceAccounts)
-	clusterRoleServiceAccounts = RemoveDuplicatesAndSort(clusterRoleServiceAccounts)
+	usedServiceAccounts = core.RemoveDuplicatesAndSort(usedServiceAccounts)
+	roleServiceAccounts = core.RemoveDuplicatesAndSort(roleServiceAccounts)
+	clusterRoleServiceAccounts = core.RemoveDuplicatesAndSort(clusterRoleServiceAccounts)
 
 	usedServiceAccounts = append(append(usedServiceAccounts, roleServiceAccounts...), clusterRoleServiceAccounts...)
 
@@ -169,10 +170,10 @@ func processNamespaceSA(clientset kubernetes.Interface, namespace string, filter
 		return nil, err
 	}
 
-	var unusedServiceAccounts []ResourceInfo
+	var unusedServiceAccounts []core.ResourceInfo
 
-	for _, name := range CalculateResourceDifference(usedServiceAccounts, serviceAccountNames) {
-		exceptionFound, err := isResourceException(name, namespace, config.ExceptionServiceAccounts)
+	for _, name := range core.CalculateResourceDifference(usedServiceAccounts, serviceAccountNames) {
+		exceptionFound, err := core.IsResourceException(name, namespace, config.ExceptionServiceAccounts)
 		if err != nil {
 			return nil, err
 		}
@@ -181,12 +182,12 @@ func processNamespaceSA(clientset kubernetes.Interface, namespace string, filter
 			continue
 		}
 		reason := "ServiceAccount is not in use"
-		unusedServiceAccounts = append(unusedServiceAccounts, ResourceInfo{Name: name, Reason: reason})
+		unusedServiceAccounts = append(unusedServiceAccounts, core.ResourceInfo{Name: name, Reason: reason})
 	}
 
 	unusedServiceAccounts = append(unusedServiceAccounts, unusedServiceAccountNames...)
 	if opts.DeleteFlag {
-		if unusedServiceAccounts, err = DeleteResource(filterOpts.RequestContext(), unusedServiceAccounts, clientset, namespace, "ServiceAccount", opts.NoInteractive); err != nil {
+		if unusedServiceAccounts, err = core.DeleteResource(filterOpts.RequestContext(), unusedServiceAccounts, clientset, namespace, "ServiceAccount", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete Serviceaccount %s in namespace %s: %v\n", unusedServiceAccounts, namespace, err)
 		}
 	}
@@ -194,7 +195,7 @@ func processNamespaceSA(clientset kubernetes.Interface, namespace string, filter
 }
 
 func GetUnusedServiceAccounts(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	for _, namespace := range filterOpts.Namespaces(clientset) {
 		diff, err := processNamespaceSA(clientset, namespace, filterOpts, opts)
 		if err != nil {
@@ -203,10 +204,10 @@ func GetUnusedServiceAccounts(filterOpts *filters.Options, clientset kubernetes.
 		}
 		switch opts.GroupBy {
 		case "namespace":
-			resources[namespace] = make(map[string][]ResourceInfo)
+			resources[namespace] = make(map[string][]core.ResourceInfo)
 			resources[namespace]["ServiceAccount"] = diff
 		case "resource":
-			appendResources(resources, "ServiceAccount", namespace, diff)
+			core.AppendResources(resources, "ServiceAccount", namespace, diff)
 		}
 	}
 
@@ -214,7 +215,7 @@ func GetUnusedServiceAccounts(filterOpts *filters.Options, clientset kubernetes.
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -222,7 +223,7 @@ func GetUnusedServiceAccounts(filterOpts *filters.Options, clientset kubernetes.
 		}
 	}
 
-	unusedServiceAccounts, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedServiceAccounts, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

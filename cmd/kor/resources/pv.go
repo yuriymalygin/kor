@@ -1,11 +1,13 @@
-package kor
+package resources
 
 import (
 	"fmt"
 
 	"github.com/spf13/cobra"
 
-	"github.com/yonahd/kor/pkg/kor"
+	"github.com/yonahd/kor/cmd/kor/flags"
+	"github.com/yonahd/kor/pkg/core"
+	"github.com/yonahd/kor/pkg/kor/resources"
 	"github.com/yonahd/kor/pkg/utils"
 )
 
@@ -15,12 +17,12 @@ var pvCmd = &cobra.Command{
 	Short:   "Gets unused pvs",
 	Args:    cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		clientset := kor.GetKubeClient(kubeconfig)
+		clientset := core.GetKubeClient(flags.Kubeconfig)
 
-		if response, err := kor.GetUnusedPvs(filterOptions, clientset, outputFormat, opts); err != nil {
+		if response, err := resources.GetUnusedPvs(flags.FilterOptions, clientset, flags.OutputFormat, flags.Opts); err != nil {
 			fmt.Println(err)
 		} else {
-			utils.PrintLogo(outputFormat, opts.ClusterName)
+			utils.PrintLogo(flags.OutputFormat, flags.Opts.ClusterName)
 			fmt.Println(response)
 		}
 
@@ -28,5 +30,5 @@ var pvCmd = &cobra.Command{
 }
 
 func init() {
-	rootCmd.AddCommand(pvCmd)
+	commands = append(commands, pvCmd)
 }

@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -11,10 +11,11 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
-func processVolumeAttachments(clientset kubernetes.Interface, filterOpts *filters.Options) ([]ResourceInfo, error) {
+func processVolumeAttachments(clientset kubernetes.Interface, filterOpts *filters.Options) ([]core.ResourceInfo, error) {
 	vaList, err := clientset.StorageV1().VolumeAttachments().List(filterOpts.RequestContext(), metav1.ListOptions{
 		LabelSelector: filterOpts.IncludeLabels,
 	})
@@ -22,7 +23,7 @@ func processVolumeAttachments(clientset kubernetes.Interface, filterOpts *filter
 		return nil, err
 	}
 
-	var unusedVAtts []ResourceInfo
+	var unusedVAtts []core.ResourceInfo
 
 	for _, va := range vaList.Items {
 		// Skip resources with ownerReferences if the general flag is set
@@ -30,31 +31,31 @@ func processVolumeAttachments(clientset kubernetes.Interface, filterOpts *filter
 			continue
 		}
 
-		if pass, _ := filter.SetObject(&va).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&va).Run(filterOpts); pass {
 			continue
 		}
 
-		if CheckFinalizers(va.Finalizers, va.DeletionTimestamp) {
-			unusedVAtts = append(unusedVAtts, ResourceInfo{Name: va.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(va.Finalizers, va.DeletionTimestamp) {
+			unusedVAtts = append(unusedVAtts, core.ResourceInfo{Name: va.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if va.Labels["kor/used"] == "false" {
 			reason := "Marked with unused label"
-			unusedVAtts = append(unusedVAtts, ResourceInfo{Name: va.Name, Reason: reason})
+			unusedVAtts = append(unusedVAtts, core.ResourceInfo{Name: va.Name, Reason: reason})
 			continue
 		}
 
 		pvName := va.Spec.Source.PersistentVolumeName
 		if pvName == nil || *pvName == "" {
 			reason := "No PersistentVolume specified in VolumeAttachment"
-			unusedVAtts = append(unusedVAtts, ResourceInfo{Name: va.Name, Reason: reason})
+			unusedVAtts = append(unusedVAtts, core.ResourceInfo{Name: va.Name, Reason: reason})
 			continue
 		}
 		if _, err := clientset.CoreV1().PersistentVolumes().Get(filterOpts.RequestContext(), *pvName, metav1.GetOptions{}); err != nil {
-			if isMissing(err) {
+			if core.IsMissing(err) {
 				reason := fmt.Sprintf("PersistentVolume %s does not exist", *pvName)
-				unusedVAtts = append(unusedVAtts, ResourceInfo{Name: va.Name, Reason: reason})
+				unusedVAtts = append(unusedVAtts, core.ResourceInfo{Name: va.Name, Reason: reason})
 				continue
 			}
 			fmt.Fprintf(os.Stderr, "Warning: failed to get PersistentVolume %s, assuming it exists: %v\n", *pvName, err)
@@ -63,13 +64,13 @@ func processVolumeAttachments(clientset kubernetes.Interface, filterOpts *filter
 		nodeName := va.Spec.NodeName
 		if nodeName == "" {
 			reason := "No node specified in VolumeAttachment"
-			unusedVAtts = append(unusedVAtts, ResourceInfo{Name: va.Name, Reason: reason})
+			unusedVAtts = append(unusedVAtts, core.ResourceInfo{Name: va.Name, Reason: reason})
 			continue
 		}
 		if _, err := clientset.CoreV1().Nodes().Get(filterOpts.RequestContext(), nodeName, metav1.GetOptions{}); err != nil {
-			if isMissing(err) {
+			if core.IsMissing(err) {
 				reason := fmt.Sprintf("Node %s does not exist", nodeName)
-				unusedVAtts = append(unusedVAtts, ResourceInfo{Name: va.Name, Reason: reason})
+				unusedVAtts = append(unusedVAtts, core.ResourceInfo{Name: va.Name, Reason: reason})
 				continue
 			}
 			fmt.Fprintf(os.Stderr, "Warning: failed to get Node %s, assuming it exists: %v\n", nodeName, err)
@@ -78,13 +79,13 @@ func processVolumeAttachments(clientset kubernetes.Interface, filterOpts *filter
 		attacher := va.Spec.Attacher
 		if attacher == "" {
 			reason := "No attacher specified in VolumeAttachment"
-			unusedVAtts = append(unusedVAtts, ResourceInfo{Name: va.Name, Reason: reason})
+			unusedVAtts = append(unusedVAtts, core.ResourceInfo{Name: va.Name, Reason: reason})
 			continue
 		}
 		if _, err := clientset.StorageV1().CSIDrivers().Get(filterOpts.RequestContext(), attacher, metav1.GetOptions{}); err != nil {
-			if isMissing(err) {
+			if core.IsMissing(err) {
 				reason := fmt.Sprintf("CSIDriver %s does not exist", attacher)
-				unusedVAtts = append(unusedVAtts, ResourceInfo{Name: va.Name, Reason: reason})
+				unusedVAtts = append(unusedVAtts, core.ResourceInfo{Name: va.Name, Reason: reason})
 				continue
 			}
 			fmt.Fprintf(os.Stderr, "Warning: failed to get CSIDriver %s, assuming it exists: %v\n", attacher, err)
@@ -96,36 +97,36 @@ func processVolumeAttachments(clientset kubernetes.Interface, filterOpts *filter
 }
 
 func GetUnusedVolumeAttachments(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	diff, err := processVolumeAttachments(clientset, filterOpts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to process volume attachments: %v\n", err)
 	}
 	if opts.DeleteFlag {
-		if diff, err = DeleteResource(filterOpts.RequestContext(), diff, clientset, "", "VolumeAttachment", opts.NoInteractive); err != nil {
+		if diff, err = core.DeleteResource(filterOpts.RequestContext(), diff, clientset, "", "VolumeAttachment", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete VolumeAttachments: %v\n", err)
 		}
 	}
 	switch opts.GroupBy {
 	case "namespace":
-		resources[""] = make(map[string][]ResourceInfo)
+		resources[""] = make(map[string][]core.ResourceInfo)
 		resources[""]["VolumeAttachment"] = diff
 	case "resource":
-		appendResources(resources, "VolumeAttachment", "", diff)
+		core.AppendResources(resources, "VolumeAttachment", "", diff)
 	}
 
 	var outputBuffer bytes.Buffer
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
 			return "", err
 		}
 	}
 
-	unusedVAtts, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedVAtts, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

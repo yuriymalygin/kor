@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
@@ -40,7 +41,7 @@ func getStatefulSetNames(ctx context.Context, clientset kubernetes.Interface, na
 	return names, nil
 }
 
-func processNamespaceHpas(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]ResourceInfo, error) {
+func processNamespaceHpas(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]core.ResourceInfo, error) {
 	deploymentNames, err := getDeploymentNames(filterOpts.RequestContext(), clientset, namespace)
 	if err != nil {
 		return nil, err
@@ -56,9 +57,9 @@ func processNamespaceHpas(clientset kubernetes.Interface, namespace string, filt
 		return nil, err
 	}
 
-	var unusedHpas []ResourceInfo
+	var unusedHpas []core.ResourceInfo
 	for _, hpa := range hpas.Items {
-		if pass, _ := filter.SetObject(&hpa).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&hpa).Run(filterOpts); pass {
 			continue
 		}
 
@@ -67,29 +68,29 @@ func processNamespaceHpas(clientset kubernetes.Interface, namespace string, filt
 			continue
 		}
 
-		if CheckFinalizers(hpa.Finalizers, hpa.DeletionTimestamp) {
-			unusedHpas = append(unusedHpas, ResourceInfo{Name: hpa.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(hpa.Finalizers, hpa.DeletionTimestamp) {
+			unusedHpas = append(unusedHpas, core.ResourceInfo{Name: hpa.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if hpa.Labels["kor/used"] == "false" {
-			unusedHpas = append(unusedHpas, ResourceInfo{Name: hpa.Name, Reason: "Marked with unused label"})
+			unusedHpas = append(unusedHpas, core.ResourceInfo{Name: hpa.Name, Reason: "Marked with unused label"})
 			continue
 		}
 
 		switch hpa.Spec.ScaleTargetRef.Kind {
 		case "Deployment":
 			if !slices.Contains(deploymentNames, hpa.Spec.ScaleTargetRef.Name) {
-				unusedHpas = append(unusedHpas, ResourceInfo{Name: hpa.Name, Reason: "Scale target Deployment does not exist"})
+				unusedHpas = append(unusedHpas, core.ResourceInfo{Name: hpa.Name, Reason: "Scale target Deployment does not exist"})
 			}
 		case "StatefulSet":
 			if !slices.Contains(statefulsetNames, hpa.Spec.ScaleTargetRef.Name) {
-				unusedHpas = append(unusedHpas, ResourceInfo{Name: hpa.Name, Reason: "Scale target StatefulSet does not exist"})
+				unusedHpas = append(unusedHpas, core.ResourceInfo{Name: hpa.Name, Reason: "Scale target StatefulSet does not exist"})
 			}
 		}
 	}
 	if opts.DeleteFlag {
-		if unusedHpas, err = DeleteResource(filterOpts.RequestContext(), unusedHpas, clientset, namespace, "HPA", opts.NoInteractive); err != nil {
+		if unusedHpas, err = core.DeleteResource(filterOpts.RequestContext(), unusedHpas, clientset, namespace, "HPA", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete HPA %s in namespace %s: %v\n", unusedHpas, namespace, err)
 		}
 	}
@@ -97,7 +98,7 @@ func processNamespaceHpas(clientset kubernetes.Interface, namespace string, filt
 }
 
 func GetUnusedHpas(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	for _, namespace := range filterOpts.Namespaces(clientset) {
 		diff, err := processNamespaceHpas(clientset, namespace, filterOpts, opts)
 		if err != nil {
@@ -106,10 +107,10 @@ func GetUnusedHpas(filterOpts *filters.Options, clientset kubernetes.Interface, 
 		}
 		switch opts.GroupBy {
 		case "namespace":
-			resources[namespace] = make(map[string][]ResourceInfo)
+			resources[namespace] = make(map[string][]core.ResourceInfo)
 			resources[namespace]["Hpa"] = diff
 		case "resource":
-			appendResources(resources, "Hpa", namespace, diff)
+			core.AppendResources(resources, "Hpa", namespace, diff)
 		}
 	}
 
@@ -117,7 +118,7 @@ func GetUnusedHpas(filterOpts *filters.Options, clientset kubernetes.Interface, 
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -125,7 +126,7 @@ func GetUnusedHpas(filterOpts *filters.Options, clientset kubernetes.Interface, 
 		}
 	}
 
-	unusedHpas, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedHpas, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

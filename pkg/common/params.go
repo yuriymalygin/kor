@@ -11,4 +11,6 @@ type Opts struct {
 	GroupBy       string
 	ShowReason    bool
 	Namespaced    bool
+	// IncludeCRDs adds CRD-backed resources (such as ServiceMonitors) to the "all" results.
+	IncludeCRDs bool
 }

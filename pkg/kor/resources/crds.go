@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -14,21 +14,22 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
 //go:embed exceptions/crds/crds.json
 var crdsConfig []byte
 
-func processCrds(apiExtClient apiextensionsclientset.Interface, dynamicClient dynamic.Interface, filterOpts *filters.Options) ([]ResourceInfo, error) {
-	var unusedCRDs []ResourceInfo
+func processCrds(apiExtClient apiextensionsclientset.Interface, dynamicClient dynamic.Interface, filterOpts *filters.Options) ([]core.ResourceInfo, error) {
+	var unusedCRDs []core.ResourceInfo
 
 	crds, err := apiExtClient.ApiextensionsV1().CustomResourceDefinitions().List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
 	if err != nil {
 		return nil, err
 	}
 
-	config, err := unmarshalConfig(crdsConfig)
+	config, err := core.UnmarshalConfig(crdsConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -39,22 +40,22 @@ func processCrds(apiExtClient apiextensionsclientset.Interface, dynamicClient dy
 			continue
 		}
 
-		if pass, _ := filter.SetObject(&crd).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&crd).Run(filterOpts); pass {
 			continue
 		}
 
-		if CheckFinalizers(crd.Finalizers, crd.DeletionTimestamp) {
-			unusedCRDs = append(unusedCRDs, ResourceInfo{Name: crd.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(crd.Finalizers, crd.DeletionTimestamp) {
+			unusedCRDs = append(unusedCRDs, core.ResourceInfo{Name: crd.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if crd.Labels["kor/used"] == "false" {
 			reason := "Marked with unused label"
-			unusedCRDs = append(unusedCRDs, ResourceInfo{Name: crd.Name, Reason: reason})
+			unusedCRDs = append(unusedCRDs, core.ResourceInfo{Name: crd.Name, Reason: reason})
 			continue
 		}
 
-		exceptionFound, err := isResourceException(crd.Name, crd.Namespace, config.ExceptionCrds)
+		exceptionFound, err := core.IsResourceException(crd.Name, crd.Namespace, config.ExceptionCrds)
 		if err != nil {
 			return nil, err
 		}
@@ -97,31 +98,31 @@ func processCrds(apiExtClient apiextensionsclientset.Interface, dynamicClient dy
 
 		if !foundInstances {
 			reason := "CRD has no instances"
-			unusedCRDs = append(unusedCRDs, ResourceInfo{Name: crd.Name, Reason: reason})
+			unusedCRDs = append(unusedCRDs, core.ResourceInfo{Name: crd.Name, Reason: reason})
 		}
 	}
 	return unusedCRDs, nil
 }
 
 func GetUnusedCrds(_ *filters.Options, apiExtClient apiextensionsclientset.Interface, dynamicClient dynamic.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	diff, err := processCrds(apiExtClient, dynamicClient, &filters.Options{})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to process crds: %v\n", err)
 	}
 	switch opts.GroupBy {
 	case "namespace":
-		resources[""] = make(map[string][]ResourceInfo)
+		resources[""] = make(map[string][]core.ResourceInfo)
 		resources[""]["Crd"] = diff
 	case "resource":
-		appendResources(resources, "Crd", "", diff)
+		core.AppendResources(resources, "Crd", "", diff)
 	}
 
 	var outputBuffer bytes.Buffer
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -129,7 +130,7 @@ func GetUnusedCrds(_ *filters.Options, apiExtClient apiextensionsclientset.Inter
 		}
 	}
 
-	unusedCRDs, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedCRDs, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

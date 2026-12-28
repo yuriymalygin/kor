@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -11,13 +11,14 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
 //go:embed exceptions/services/services.json
 var servicesConfig []byte
 
-func processNamespaceServices(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]ResourceInfo, error) {
+func processNamespaceServices(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]core.ResourceInfo, error) {
 	// Services stuck on finalizers carry their own finalizers and deletion timestamp, so they
 	// are found by listing Services. EndpointSlices only tell us about the usage of a Service.
 	services, err := clientset.CoreV1().Services(namespace).List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
@@ -30,12 +31,12 @@ func processNamespaceServices(clientset kubernetes.Interface, namespace string, 
 		return nil, err
 	}
 
-	config, err := unmarshalConfig(servicesConfig)
+	config, err := core.UnmarshalConfig(servicesConfig)
 	if err != nil {
 		return nil, err
 	}
 
-	var endpointsWithoutSubsets []ResourceInfo
+	var endpointsWithoutSubsets []core.ResourceInfo
 	pendingDeletion := make(map[string]struct{})
 
 	for _, service := range services.Items {
@@ -44,13 +45,13 @@ func processNamespaceServices(clientset kubernetes.Interface, namespace string, 
 			continue
 		}
 
-		if pass, _ := filter.SetObject(&service).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&service).Run(filterOpts); pass {
 			continue
 		}
 
-		if CheckFinalizers(service.Finalizers, service.DeletionTimestamp) {
+		if core.CheckFinalizers(service.Finalizers, service.DeletionTimestamp) {
 			pendingDeletion[service.Name] = struct{}{}
-			endpointsWithoutSubsets = append(endpointsWithoutSubsets, ResourceInfo{Name: service.Name, Reason: pendingDeletionReason})
+			endpointsWithoutSubsets = append(endpointsWithoutSubsets, core.ResourceInfo{Name: service.Name, Reason: core.PendingDeletionReason})
 		}
 	}
 
@@ -60,11 +61,11 @@ func processNamespaceServices(clientset kubernetes.Interface, namespace string, 
 			continue
 		}
 
-		if pass, _ := filter.SetObject(&endpoints).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&endpoints).Run(filterOpts); pass {
 			continue
 		}
 
-		exceptionFound, err := isResourceException(endpoints.Name, endpoints.Namespace, config.ExceptionServices)
+		exceptionFound, err := core.IsResourceException(endpoints.Name, endpoints.Namespace, config.ExceptionServices)
 		if err != nil {
 			return nil, err
 		}
@@ -73,7 +74,7 @@ func processNamespaceServices(clientset kubernetes.Interface, namespace string, 
 			continue
 		}
 
-		status := ResourceInfo{Name: endpoints.Labels["kubernetes.io/service-name"]}
+		status := core.ResourceInfo{Name: endpoints.Labels["kubernetes.io/service-name"]}
 
 		// Already reported as pending deletion, so don't report it a second time for its usage
 		if _, found := pendingDeletion[status.Name]; found {
@@ -91,7 +92,7 @@ func processNamespaceServices(clientset kubernetes.Interface, namespace string, 
 	}
 
 	if opts.DeleteFlag {
-		if endpointsWithoutSubsets, err = DeleteResource(filterOpts.RequestContext(), endpointsWithoutSubsets, clientset, namespace, "Service", opts.NoInteractive); err != nil {
+		if endpointsWithoutSubsets, err = core.DeleteResource(filterOpts.RequestContext(), endpointsWithoutSubsets, clientset, namespace, "Service", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete Service %s in namespace %s: %v\n", endpointsWithoutSubsets, namespace, err)
 		}
 	}
@@ -100,7 +101,7 @@ func processNamespaceServices(clientset kubernetes.Interface, namespace string, 
 }
 
 func GetUnusedServices(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 
 	for _, namespace := range filterOpts.Namespaces(clientset) {
 		diff, err := processNamespaceServices(clientset, namespace, filterOpts, opts)
@@ -112,12 +113,12 @@ func GetUnusedServices(filterOpts *filters.Options, clientset kubernetes.Interfa
 		switch opts.GroupBy {
 		case "namespace":
 			if diff != nil {
-				resources[namespace] = make(map[string][]ResourceInfo)
+				resources[namespace] = make(map[string][]core.ResourceInfo)
 				resources[namespace]["Service"] = diff
 			}
 		case "resource":
 			if diff != nil {
-				appendResources(resources, "Service", namespace, diff)
+				core.AppendResources(resources, "Service", namespace, diff)
 			}
 		}
 	}
@@ -126,7 +127,7 @@ func GetUnusedServices(filterOpts *filters.Options, clientset kubernetes.Interfa
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -134,7 +135,7 @@ func GetUnusedServices(filterOpts *filters.Options, clientset kubernetes.Interfa
 		}
 	}
 
-	unusedServices, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedServices, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

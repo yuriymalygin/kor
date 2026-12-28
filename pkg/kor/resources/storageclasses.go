@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
@@ -51,18 +52,18 @@ func retrieveUsedStorageClasses(ctx context.Context, clientset kubernetes.Interf
 	return usedStorageClasses, err
 }
 
-func processStorageClasses(clientset kubernetes.Interface, filterOpts *filters.Options) ([]ResourceInfo, error) {
+func processStorageClasses(clientset kubernetes.Interface, filterOpts *filters.Options) ([]core.ResourceInfo, error) {
 	scs, err := clientset.StorageV1().StorageClasses().List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
 	if err != nil {
 		return nil, err
 	}
 
-	config, err := unmarshalConfig(storageClassesConfig)
+	config, err := core.UnmarshalConfig(storageClassesConfig)
 	if err != nil {
 		return nil, err
 	}
 
-	var unusedStorageClasses []ResourceInfo
+	var unusedStorageClasses []core.ResourceInfo
 	storageClassNames := make([]string, 0, len(scs.Items))
 
 	for _, sc := range scs.Items {
@@ -71,21 +72,21 @@ func processStorageClasses(clientset kubernetes.Interface, filterOpts *filters.O
 			continue
 		}
 
-		if pass, _ := filter.SetObject(&sc).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&sc).Run(filterOpts); pass {
 			continue
 		}
 
-		if CheckFinalizers(sc.Finalizers, sc.DeletionTimestamp) {
-			unusedStorageClasses = append(unusedStorageClasses, ResourceInfo{Name: sc.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(sc.Finalizers, sc.DeletionTimestamp) {
+			unusedStorageClasses = append(unusedStorageClasses, core.ResourceInfo{Name: sc.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if sc.Labels["kor/used"] == "false" {
-			unusedStorageClasses = append(unusedStorageClasses, ResourceInfo{Name: sc.Name, Reason: "Marked with unused label"})
+			unusedStorageClasses = append(unusedStorageClasses, core.ResourceInfo{Name: sc.Name, Reason: "Marked with unused label"})
 			continue
 		}
 
-		exceptionFound, err := isResourceException(sc.Name, sc.Namespace, config.ExceptionStorageClasses)
+		exceptionFound, err := core.IsResourceException(sc.Name, sc.Namespace, config.ExceptionStorageClasses)
 		if err != nil {
 			return nil, err
 		}
@@ -102,37 +103,37 @@ func processStorageClasses(clientset kubernetes.Interface, filterOpts *filters.O
 		return nil, err
 	}
 
-	diff := CalculateResourceDifference(usedStorageClasses, storageClassNames)
+	diff := core.CalculateResourceDifference(usedStorageClasses, storageClassNames)
 	for _, name := range diff {
-		unusedStorageClasses = append(unusedStorageClasses, ResourceInfo{Name: name, Reason: "Not in Use"})
+		unusedStorageClasses = append(unusedStorageClasses, core.ResourceInfo{Name: name, Reason: "Not in Use"})
 	}
 	return unusedStorageClasses, nil
 }
 
 func GetUnusedStorageClasses(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	diff, err := processStorageClasses(clientset, filterOpts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to process storageClasses: %v\n", err)
 	}
 	if opts.DeleteFlag {
-		if diff, err = DeleteResource(filterOpts.RequestContext(), diff, clientset, "", "StorageClass", opts.NoInteractive); err != nil {
+		if diff, err = core.DeleteResource(filterOpts.RequestContext(), diff, clientset, "", "StorageClass", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete StorageClass %s: %v\n", diff, err)
 		}
 	}
 	switch opts.GroupBy {
 	case "namespace":
-		resources[""] = make(map[string][]ResourceInfo)
+		resources[""] = make(map[string][]core.ResourceInfo)
 		resources[""]["StorageClass"] = diff
 	case "resource":
-		appendResources(resources, "StorageClass", "", diff)
+		core.AppendResources(resources, "StorageClass", "", diff)
 	}
 
 	var outputBuffer bytes.Buffer
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -140,7 +141,7 @@ func GetUnusedStorageClasses(filterOpts *filters.Options, clientset kubernetes.I
 		}
 	}
 
-	unusedStorageClasses, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedStorageClasses, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

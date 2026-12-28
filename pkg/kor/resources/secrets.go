@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -17,6 +17,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
@@ -177,18 +178,18 @@ func retrieveUsedSecret(ctx context.Context, clientset kubernetes.Interface, nam
 	return envSecrets, envSecrets2, volumeSecrets, initContainerEnvSecrets, pullSecrets, tlsSecrets, nil
 }
 
-func retrieveSecretNames(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options) ([]string, []ResourceInfo, error) {
+func retrieveSecretNames(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options) ([]string, []core.ResourceInfo, error) {
 	secrets, err := clientset.CoreV1().Secrets(namespace).List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
 	if err != nil {
 		return nil, nil, err
 	}
 
-	config, err := unmarshalConfig(secretsConfig)
+	config, err := core.UnmarshalConfig(secretsConfig)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	var unusedSecretNames []ResourceInfo
+	var unusedSecretNames []core.ResourceInfo
 	names := make([]string, 0, len(secrets.Items))
 	for _, secret := range secrets.Items {
 		// Skip resources with ownerReferences if the general flag is set
@@ -196,21 +197,21 @@ func retrieveSecretNames(clientset kubernetes.Interface, namespace string, filte
 			continue
 		}
 
-		if pass, _ := filter.SetObject(&secret).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&secret).Run(filterOpts); pass {
 			continue
 		}
 
-		if CheckFinalizers(secret.Finalizers, secret.DeletionTimestamp) {
-			unusedSecretNames = append(unusedSecretNames, ResourceInfo{Name: secret.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(secret.Finalizers, secret.DeletionTimestamp) {
+			unusedSecretNames = append(unusedSecretNames, core.ResourceInfo{Name: secret.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if secret.Labels["kor/used"] == "false" {
-			unusedSecretNames = append(unusedSecretNames, ResourceInfo{Name: secret.Name, Reason: "Marked with unused label"})
+			unusedSecretNames = append(unusedSecretNames, core.ResourceInfo{Name: secret.Name, Reason: "Marked with unused label"})
 			continue
 		}
 
-		exceptionFound, err := isResourceException(secret.Name, secret.Namespace, config.ExceptionSecrets)
+		exceptionFound, err := core.IsResourceException(secret.Name, secret.Namespace, config.ExceptionSecrets)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -229,18 +230,18 @@ func retrieveSecretNames(clientset kubernetes.Interface, namespace string, filte
 // processNamespaceSecret reports the unused Secrets of namespace. pvSecrets are
 // the Secrets of namespace referenced by PersistentVolumes, see
 // retrievePersistentVolumeSecrets.
-func processNamespaceSecret(clientset kubernetes.Interface, namespace string, pvSecrets []string, filterOpts *filters.Options, opts common.Opts) ([]ResourceInfo, error) {
+func processNamespaceSecret(clientset kubernetes.Interface, namespace string, pvSecrets []string, filterOpts *filters.Options, opts common.Opts) ([]core.ResourceInfo, error) {
 	envSecrets, envSecrets2, volumeSecrets, initContainerEnvSecrets, pullSecrets, tlsSecrets, err := retrieveUsedSecret(filterOpts.RequestContext(), clientset, namespace)
 	if err != nil {
 		return nil, err
 	}
 
-	envSecrets = RemoveDuplicatesAndSort(envSecrets)
-	envSecrets2 = RemoveDuplicatesAndSort(envSecrets2)
-	volumeSecrets = RemoveDuplicatesAndSort(volumeSecrets)
-	initContainerEnvSecrets = RemoveDuplicatesAndSort(initContainerEnvSecrets)
-	pullSecrets = RemoveDuplicatesAndSort(pullSecrets)
-	tlsSecrets = RemoveDuplicatesAndSort(tlsSecrets)
+	envSecrets = core.RemoveDuplicatesAndSort(envSecrets)
+	envSecrets2 = core.RemoveDuplicatesAndSort(envSecrets2)
+	volumeSecrets = core.RemoveDuplicatesAndSort(volumeSecrets)
+	initContainerEnvSecrets = core.RemoveDuplicatesAndSort(initContainerEnvSecrets)
+	pullSecrets = core.RemoveDuplicatesAndSort(pullSecrets)
+	tlsSecrets = core.RemoveDuplicatesAndSort(tlsSecrets)
 
 	secretNames, unusedSecretNames, err := retrieveSecretNames(clientset, namespace, filterOpts)
 	if err != nil {
@@ -262,17 +263,17 @@ func processNamespaceSecret(clientset kubernetes.Interface, namespace string, pv
 		usedSecrets = append(usedSecrets, slice...)
 	}
 
-	var diff []ResourceInfo
+	var diff []core.ResourceInfo
 
-	for _, name := range CalculateResourceDifference(usedSecrets, secretNames) {
+	for _, name := range core.CalculateResourceDifference(usedSecrets, secretNames) {
 		reason := "Secret is not used in any pod, container, or ingress"
-		diff = append(diff, ResourceInfo{Name: name, Reason: reason})
+		diff = append(diff, core.ResourceInfo{Name: name, Reason: reason})
 	}
 
 	diff = append(diff, unusedSecretNames...)
 
 	if opts.DeleteFlag {
-		if diff, err = DeleteResource(filterOpts.RequestContext(), diff, clientset, namespace, "Secret", opts.NoInteractive); err != nil {
+		if diff, err = core.DeleteResource(filterOpts.RequestContext(), diff, clientset, namespace, "Secret", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete Secret %s in namespace %s: %v\n", diff, namespace, err)
 		}
 	}
@@ -281,7 +282,7 @@ func processNamespaceSecret(clientset kubernetes.Interface, namespace string, pv
 }
 
 func GetUnusedSecrets(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	pvSecrets, err := retrievePersistentVolumeSecrets(filterOpts.RequestContext(), clientset)
 	if err != nil {
 		return "", err
@@ -294,10 +295,10 @@ func GetUnusedSecrets(filterOpts *filters.Options, clientset kubernetes.Interfac
 		}
 		switch opts.GroupBy {
 		case "namespace":
-			resources[namespace] = make(map[string][]ResourceInfo)
+			resources[namespace] = make(map[string][]core.ResourceInfo)
 			resources[namespace]["Secret"] = diff
 		case "resource":
-			appendResources(resources, "Secret", namespace, diff)
+			core.AppendResources(resources, "Secret", namespace, diff)
 		}
 	}
 
@@ -305,7 +306,7 @@ func GetUnusedSecrets(filterOpts *filters.Options, clientset kubernetes.Interfac
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -313,7 +314,7 @@ func GetUnusedSecrets(filterOpts *filters.Options, clientset kubernetes.Interfac
 		}
 	}
 
-	unusedSecrets, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedSecrets, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

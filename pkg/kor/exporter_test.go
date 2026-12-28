@@ -8,6 +8,7 @@ import (
 
 	"github.com/yonahd/kor/pkg/common"
 	"github.com/yonahd/kor/pkg/filters"
+	"github.com/yonahd/kor/pkg/testutils"
 )
 
 func TestSetOrphanedResourceMetricsGroupByNamespace(t *testing.T) {
@@ -56,7 +57,7 @@ func TestGetUnusedResourcesAll(t *testing.T) {
 	clientset := createTestMultiResources(t)
 
 	filterOpts := &filters.Options{
-		IncludeNamespaces: []string{testNamespace},
+		IncludeNamespaces: []string{testutils.TestNamespace},
 	}
 	opts := common.Opts{GroupBy: "namespace"}
 	output, err := getUnusedResources(filterOpts, clientset, nil, nil, "json", opts, nil)
@@ -72,7 +73,7 @@ func TestGetUnusedResourcesAllExplicit(t *testing.T) {
 	clientset := createTestMultiResources(t)
 
 	filterOpts := &filters.Options{
-		IncludeNamespaces: []string{testNamespace},
+		IncludeNamespaces: []string{testutils.TestNamespace},
 	}
 	opts := common.Opts{GroupBy: "namespace"}
 	output, err := getUnusedResources(filterOpts, clientset, nil, nil, "json", opts, []string{"all"})

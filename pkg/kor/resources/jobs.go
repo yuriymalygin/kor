@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -13,38 +13,39 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
 //go:embed exceptions/jobs/jobs.json
 var jobsConfig []byte
 
-func processNamespaceJobs(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]ResourceInfo, error) {
+func processNamespaceJobs(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]core.ResourceInfo, error) {
 	jobsList, err := clientset.BatchV1().Jobs(namespace).List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
 	if err != nil {
 		return nil, err
 	}
 
-	config, err := unmarshalConfig(jobsConfig)
+	config, err := core.UnmarshalConfig(jobsConfig)
 	if err != nil {
 		return nil, err
 	}
 
-	var unusedJobNames []ResourceInfo
+	var unusedJobNames []core.ResourceInfo
 
 	for _, job := range jobsList.Items {
-		if pass, _ := filter.SetObject(&job).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&job).Run(filterOpts); pass {
 			continue
 		}
 
-		if CheckFinalizers(job.Finalizers, job.DeletionTimestamp) {
-			unusedJobNames = append(unusedJobNames, ResourceInfo{Name: job.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(job.Finalizers, job.DeletionTimestamp) {
+			unusedJobNames = append(unusedJobNames, core.ResourceInfo{Name: job.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if job.Labels["kor/used"] == "false" {
 			reason := "Marked with unused label"
-			unusedJobNames = append(unusedJobNames, ResourceInfo{Name: job.Name, Reason: reason})
+			unusedJobNames = append(unusedJobNames, core.ResourceInfo{Name: job.Name, Reason: reason})
 			continue
 		}
 
@@ -53,7 +54,7 @@ func processNamespaceJobs(clientset kubernetes.Interface, namespace string, filt
 			continue
 		}
 
-		exceptionFound, err := isResourceException(job.Name, job.Namespace, config.ExceptionJobs)
+		exceptionFound, err := core.IsResourceException(job.Name, job.Namespace, config.ExceptionJobs)
 		if err != nil {
 			return nil, err
 		}
@@ -65,7 +66,7 @@ func processNamespaceJobs(clientset kubernetes.Interface, namespace string, filt
 		// if the job has completionTime and succeeded count greater than zero, think the job is completed
 		if job.Status.CompletionTime != nil && job.Status.Succeeded > 0 {
 			reason := "Job has completed"
-			unusedJobNames = append(unusedJobNames, ResourceInfo{Name: job.Name, Reason: reason})
+			unusedJobNames = append(unusedJobNames, core.ResourceInfo{Name: job.Name, Reason: reason})
 			continue
 		} else {
 			failureReasons := []string{"BackoffLimitExceeded", "DeadlineExceeded", "FailedIndexes"}
@@ -73,11 +74,11 @@ func processNamespaceJobs(clientset kubernetes.Interface, namespace string, filt
 			// Check if the job has a condition indicating it has failed
 			for _, condition := range job.Status.Conditions {
 				if condition.Type == batchv1.JobFailed && slices.Contains(failureReasons, condition.Reason) {
-					unusedJobNames = append(unusedJobNames, ResourceInfo{Name: job.Name, Reason: condition.Message})
+					unusedJobNames = append(unusedJobNames, core.ResourceInfo{Name: job.Name, Reason: condition.Message})
 					break
 				}
 				if condition.Type == batchv1.JobSuspended {
-					unusedJobNames = append(unusedJobNames, ResourceInfo{Name: job.Name, Reason: condition.Message})
+					unusedJobNames = append(unusedJobNames, core.ResourceInfo{Name: job.Name, Reason: condition.Message})
 					break
 				}
 			}
@@ -85,7 +86,7 @@ func processNamespaceJobs(clientset kubernetes.Interface, namespace string, filt
 	}
 
 	if opts.DeleteFlag {
-		if unusedJobNames, err = DeleteResource(filterOpts.RequestContext(), unusedJobNames, clientset, namespace, "Job", opts.NoInteractive); err != nil {
+		if unusedJobNames, err = core.DeleteResource(filterOpts.RequestContext(), unusedJobNames, clientset, namespace, "Job", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete Job %s in namespace %s: %v\n", unusedJobNames, namespace, err)
 		}
 	}
@@ -94,7 +95,7 @@ func processNamespaceJobs(clientset kubernetes.Interface, namespace string, filt
 }
 
 func GetUnusedJobs(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	for _, namespace := range filterOpts.Namespaces(clientset) {
 		diff, err := processNamespaceJobs(clientset, namespace, filterOpts, opts)
 		if err != nil {
@@ -103,10 +104,10 @@ func GetUnusedJobs(filterOpts *filters.Options, clientset kubernetes.Interface, 
 		}
 		switch opts.GroupBy {
 		case "namespace":
-			resources[namespace] = make(map[string][]ResourceInfo)
+			resources[namespace] = make(map[string][]core.ResourceInfo)
 			resources[namespace]["Job"] = diff
 		case "resource":
-			appendResources(resources, "Job", namespace, diff)
+			core.AppendResources(resources, "Job", namespace, diff)
 		}
 	}
 
@@ -114,7 +115,7 @@ func GetUnusedJobs(filterOpts *filters.Options, clientset kubernetes.Interface, 
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -122,7 +123,7 @@ func GetUnusedJobs(filterOpts *filters.Options, clientset kubernetes.Interface, 
 		}
 	}
 
-	unusedJobs, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedJobs, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

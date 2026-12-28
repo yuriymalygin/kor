@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -11,23 +11,24 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
 //go:embed exceptions/statefulsets/statefulsets.json
 var statefulsetConfig []byte
 
-func processNamespaceStatefulSets(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]ResourceInfo, error) {
+func processNamespaceStatefulSets(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]core.ResourceInfo, error) {
 	statefulSetsList, err := clientset.AppsV1().StatefulSets(namespace).List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
 	if err != nil {
 		return nil, err
 	}
-	config, err := unmarshalConfig(statefulsetConfig)
+	config, err := core.UnmarshalConfig(statefulsetConfig)
 	if err != nil {
 		return nil, err
 	}
 
-	var statefulSetsWithoutReplicas []ResourceInfo
+	var statefulSetsWithoutReplicas []core.ResourceInfo
 
 	for _, statefulSet := range statefulSetsList.Items {
 		// Skip resources with ownerReferences if the general flag is set
@@ -35,11 +36,11 @@ func processNamespaceStatefulSets(clientset kubernetes.Interface, namespace stri
 			continue
 		}
 
-		if pass, _ := filter.SetObject(&statefulSet).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&statefulSet).Run(filterOpts); pass {
 			continue
 		}
 
-		exceptionFound, err := isResourceException(statefulSet.Name, namespace, config.ExceptionConfigMaps)
+		exceptionFound, err := core.IsResourceException(statefulSet.Name, namespace, config.ExceptionConfigMaps)
 		if err != nil {
 			return nil, err
 		}
@@ -48,10 +49,10 @@ func processNamespaceStatefulSets(clientset kubernetes.Interface, namespace stri
 			continue
 		}
 
-		status := ResourceInfo{Name: statefulSet.Name}
+		status := core.ResourceInfo{Name: statefulSet.Name}
 
-		if CheckFinalizers(statefulSet.Finalizers, statefulSet.DeletionTimestamp) {
-			status.Reason = pendingDeletionReason
+		if core.CheckFinalizers(statefulSet.Finalizers, statefulSet.DeletionTimestamp) {
+			status.Reason = core.PendingDeletionReason
 			statefulSetsWithoutReplicas = append(statefulSetsWithoutReplicas, status)
 			continue
 		}
@@ -68,7 +69,7 @@ func processNamespaceStatefulSets(clientset kubernetes.Interface, namespace stri
 		}
 	}
 	if opts.DeleteFlag {
-		if statefulSetsWithoutReplicas, err = DeleteResource(filterOpts.RequestContext(), statefulSetsWithoutReplicas, clientset, namespace, "StatefulSet", opts.NoInteractive); err != nil {
+		if statefulSetsWithoutReplicas, err = core.DeleteResource(filterOpts.RequestContext(), statefulSetsWithoutReplicas, clientset, namespace, "StatefulSet", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete Statefulset %s in namespace %s: %v\n", statefulSetsWithoutReplicas, namespace, err)
 		}
 	}
@@ -77,7 +78,7 @@ func processNamespaceStatefulSets(clientset kubernetes.Interface, namespace stri
 }
 
 func GetUnusedStatefulSets(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	for _, namespace := range filterOpts.Namespaces(clientset) {
 		diff, err := processNamespaceStatefulSets(clientset, namespace, filterOpts, opts)
 		if err != nil {
@@ -87,12 +88,12 @@ func GetUnusedStatefulSets(filterOpts *filters.Options, clientset kubernetes.Int
 		switch opts.GroupBy {
 		case "namespace":
 			if diff != nil {
-				resources[namespace] = make(map[string][]ResourceInfo)
+				resources[namespace] = make(map[string][]core.ResourceInfo)
 				resources[namespace]["StatefulSet"] = diff
 			}
 		case "resource":
 			if diff != nil {
-				appendResources(resources, "StatefulSet", namespace, diff)
+				core.AppendResources(resources, "StatefulSet", namespace, diff)
 			}
 		}
 	}
@@ -101,7 +102,7 @@ func GetUnusedStatefulSets(filterOpts *filters.Options, clientset kubernetes.Int
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -109,7 +110,7 @@ func GetUnusedStatefulSets(filterOpts *filters.Options, clientset kubernetes.Int
 		}
 	}
 
-	unusedStatefulsets, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedStatefulsets, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

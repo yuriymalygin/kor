@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -11,24 +11,25 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
 //go:embed exceptions/deployments/deployments.json
 var deploymentsConfig []byte
 
-func processNamespaceDeployments(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]ResourceInfo, error) {
+func processNamespaceDeployments(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]core.ResourceInfo, error) {
 	deploymentsList, err := clientset.AppsV1().Deployments(namespace).List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
 	if err != nil {
 		return nil, err
 	}
 
-	config, err := unmarshalConfig(deploymentsConfig)
+	config, err := core.UnmarshalConfig(deploymentsConfig)
 	if err != nil {
 		return nil, err
 	}
 
-	var deploymentsWithoutReplicas []ResourceInfo
+	var deploymentsWithoutReplicas []core.ResourceInfo
 
 	for _, deployment := range deploymentsList.Items {
 		// Skip resources with ownerReferences if the general flag is set
@@ -36,22 +37,22 @@ func processNamespaceDeployments(clientset kubernetes.Interface, namespace strin
 			continue
 		}
 
-		if pass, _ := filter.SetObject(&deployment).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&deployment).Run(filterOpts); pass {
 			continue
 		}
 
-		if CheckFinalizers(deployment.Finalizers, deployment.DeletionTimestamp) {
-			deploymentsWithoutReplicas = append(deploymentsWithoutReplicas, ResourceInfo{Name: deployment.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(deployment.Finalizers, deployment.DeletionTimestamp) {
+			deploymentsWithoutReplicas = append(deploymentsWithoutReplicas, core.ResourceInfo{Name: deployment.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if deployment.Labels["kor/used"] == "false" {
 			reason := "Marked with unused label"
-			deploymentsWithoutReplicas = append(deploymentsWithoutReplicas, ResourceInfo{Name: deployment.Name, Reason: reason})
+			deploymentsWithoutReplicas = append(deploymentsWithoutReplicas, core.ResourceInfo{Name: deployment.Name, Reason: reason})
 			continue
 		}
 
-		exceptionFound, err := isResourceException(deployment.Name, namespace, config.ExceptionConfigMaps)
+		exceptionFound, err := core.IsResourceException(deployment.Name, namespace, config.ExceptionConfigMaps)
 		if err != nil {
 			return nil, err
 		}
@@ -62,11 +63,11 @@ func processNamespaceDeployments(clientset kubernetes.Interface, namespace strin
 
 		if *deployment.Spec.Replicas == 0 {
 			reason := "Deployment has no replicas"
-			deploymentsWithoutReplicas = append(deploymentsWithoutReplicas, ResourceInfo{Name: deployment.Name, Reason: reason})
+			deploymentsWithoutReplicas = append(deploymentsWithoutReplicas, core.ResourceInfo{Name: deployment.Name, Reason: reason})
 		}
 	}
 	if opts.DeleteFlag {
-		if deploymentsWithoutReplicas, err = DeleteResource(filterOpts.RequestContext(), deploymentsWithoutReplicas, clientset, namespace, "Deployment", opts.NoInteractive); err != nil {
+		if deploymentsWithoutReplicas, err = core.DeleteResource(filterOpts.RequestContext(), deploymentsWithoutReplicas, clientset, namespace, "Deployment", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete Deployment %s in namespace %s: %v\n", deploymentsWithoutReplicas, namespace, err)
 		}
 	}
@@ -75,7 +76,7 @@ func processNamespaceDeployments(clientset kubernetes.Interface, namespace strin
 }
 
 func GetUnusedDeployments(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	for _, namespace := range filterOpts.Namespaces(clientset) {
 		diff, err := processNamespaceDeployments(clientset, namespace, filterOpts, opts)
 		if err != nil {
@@ -84,10 +85,10 @@ func GetUnusedDeployments(filterOpts *filters.Options, clientset kubernetes.Inte
 		}
 		switch opts.GroupBy {
 		case "namespace":
-			resources[namespace] = make(map[string][]ResourceInfo)
+			resources[namespace] = make(map[string][]core.ResourceInfo)
 			resources[namespace]["Deployment"] = diff
 		case "resource":
-			appendResources(resources, "Deployment", namespace, diff)
+			core.AppendResources(resources, "Deployment", namespace, diff)
 		}
 	}
 
@@ -95,7 +96,7 @@ func GetUnusedDeployments(filterOpts *filters.Options, clientset kubernetes.Inte
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -103,7 +104,7 @@ func GetUnusedDeployments(filterOpts *filters.Options, clientset kubernetes.Inte
 		}
 	}
 
-	unusedDeployments, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedDeployments, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}

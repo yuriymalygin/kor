@@ -1,4 +1,4 @@
-package kor
+package resources
 
 import (
 	"bytes"
@@ -14,6 +14,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
 
 	"github.com/yonahd/kor/pkg/common"
+	"github.com/yonahd/kor/pkg/core"
 	"github.com/yonahd/kor/pkg/filters"
 )
 
@@ -56,38 +57,38 @@ func existingRoleNames(ctx context.Context, clientset kubernetes.Interface, name
 	return names, nil
 }
 
-func retrieveRoleNames(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options) ([]string, []ResourceInfo, error) {
+func retrieveRoleNames(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options) ([]string, []core.ResourceInfo, error) {
 	roles, err := clientset.RbacV1().Roles(namespace).List(filterOpts.RequestContext(), metav1.ListOptions{LabelSelector: filterOpts.IncludeLabels})
 	if err != nil {
 		return nil, nil, err
 	}
 
-	config, err := unmarshalConfig(rolesConfig)
+	config, err := core.UnmarshalConfig(rolesConfig)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	var unusedRoleNames []ResourceInfo
+	var unusedRoleNames []core.ResourceInfo
 	names := make([]string, 0, len(roles.Items))
 	for _, role := range roles.Items {
 		if filterOpts.IgnoreOwnerReferences && len(role.OwnerReferences) > 0 {
 			continue
 		}
-		if pass, _ := filter.SetObject(&role).Run(filterOpts); pass {
+		if pass, _ := core.Filter.SetObject(&role).Run(filterOpts); pass {
 			continue
 		}
 
-		if CheckFinalizers(role.Finalizers, role.DeletionTimestamp) {
-			unusedRoleNames = append(unusedRoleNames, ResourceInfo{Name: role.Name, Reason: pendingDeletionReason})
+		if core.CheckFinalizers(role.Finalizers, role.DeletionTimestamp) {
+			unusedRoleNames = append(unusedRoleNames, core.ResourceInfo{Name: role.Name, Reason: core.PendingDeletionReason})
 			continue
 		}
 
 		if role.Labels["kor/used"] == "false" {
-			unusedRoleNames = append(unusedRoleNames, ResourceInfo{Name: role.Name, Reason: "Marked with unused label"})
+			unusedRoleNames = append(unusedRoleNames, core.ResourceInfo{Name: role.Name, Reason: "Marked with unused label"})
 			continue
 		}
 
-		exceptionFound, err := isResourceException(role.Name, role.Namespace, config.ExceptionRoles)
+		exceptionFound, err := core.IsResourceException(role.Name, role.Namespace, config.ExceptionRoles)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -100,29 +101,29 @@ func retrieveRoleNames(clientset kubernetes.Interface, namespace string, filterO
 	return names, unusedRoleNames, nil
 }
 
-func processNamespaceRoles(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]ResourceInfo, error) {
+func processNamespaceRoles(clientset kubernetes.Interface, namespace string, filterOpts *filters.Options, opts common.Opts) ([]core.ResourceInfo, error) {
 	usedRoles, err := retrieveUsedRoles(filterOpts.RequestContext(), clientset, namespace)
 	if err != nil {
 		return nil, err
 	}
 
-	usedRoles = RemoveDuplicatesAndSort(usedRoles)
+	usedRoles = core.RemoveDuplicatesAndSort(usedRoles)
 
 	roleInfos, unusedRoleNames, err := retrieveRoleNames(clientset, namespace, filterOpts)
 	if err != nil {
 		return nil, err
 	}
 
-	var diff []ResourceInfo
+	var diff []core.ResourceInfo
 
-	for _, name := range CalculateResourceDifference(usedRoles, roleInfos) {
+	for _, name := range core.CalculateResourceDifference(usedRoles, roleInfos) {
 		reason := "ServiceAccount is not in use"
-		diff = append(diff, ResourceInfo{Name: name, Reason: reason})
+		diff = append(diff, core.ResourceInfo{Name: name, Reason: reason})
 	}
 
 	diff = append(diff, unusedRoleNames...)
 	if opts.DeleteFlag {
-		if diff, err = DeleteResource(filterOpts.RequestContext(), diff, clientset, namespace, "Role", opts.NoInteractive); err != nil {
+		if diff, err = core.DeleteResource(filterOpts.RequestContext(), diff, clientset, namespace, "Role", opts.NoInteractive); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to delete Role %s in namespace %s: %v\n", diff, namespace, err)
 		}
 	}
@@ -130,7 +131,7 @@ func processNamespaceRoles(clientset kubernetes.Interface, namespace string, fil
 }
 
 func GetUnusedRoles(filterOpts *filters.Options, clientset kubernetes.Interface, outputFormat string, opts common.Opts) (string, error) {
-	resources := make(map[string]map[string][]ResourceInfo)
+	resources := make(map[string]map[string][]core.ResourceInfo)
 	for _, namespace := range filterOpts.Namespaces(clientset) {
 		diff, err := processNamespaceRoles(clientset, namespace, filterOpts, opts)
 		if err != nil {
@@ -139,10 +140,10 @@ func GetUnusedRoles(filterOpts *filters.Options, clientset kubernetes.Interface,
 		}
 		switch opts.GroupBy {
 		case "namespace":
-			resources[namespace] = make(map[string][]ResourceInfo)
+			resources[namespace] = make(map[string][]core.ResourceInfo)
 			resources[namespace]["Role"] = diff
 		case "resource":
-			appendResources(resources, "Role", namespace, diff)
+			core.AppendResources(resources, "Role", namespace, diff)
 		}
 	}
 
@@ -150,7 +151,7 @@ func GetUnusedRoles(filterOpts *filters.Options, clientset kubernetes.Interface,
 	var jsonResponse []byte
 	switch outputFormat {
 	case "table":
-		outputBuffer = FormatOutput(resources, opts)
+		outputBuffer = core.FormatOutput(resources, opts)
 	case "json", "yaml":
 		var err error
 		if jsonResponse, err = json.MarshalIndent(resources, "", "  "); err != nil {
@@ -158,7 +159,7 @@ func GetUnusedRoles(filterOpts *filters.Options, clientset kubernetes.Interface,
 		}
 	}
 
-	unusedRoles, err := unusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
+	unusedRoles, err := core.UnusedResourceFormatter(outputFormat, outputBuffer, opts, jsonResponse)
 	if err != nil {
 		fmt.Printf("err: %v\n", err)
 	}
